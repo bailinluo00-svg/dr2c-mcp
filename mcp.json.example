@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "dr2c": {
+      "command": "python",
+      "args": ["C:\\path\\to\\dr2c-mcp\\server.py"],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}

@@ -1,0 +1,142 @@
+\ DR2C MCP probe module.
+\ Loaded through the game console with:
+\     "mcp_probe.df" $sread drop evaluate
+\ Defines one word per state group. Each word writes key=value lines into a
+\ file in the save folder; the MCP server reads that file back and deletes it.
+\ This file is copied next to the save data by the MCP server, never into the
+\ game install directory.
+\
+\ Note: no trailing ".." before "$)" -- that form underflows in $cat.
+\
+\ Card titles/bodies are NOT readable: cyoa-title! / cyoa-text! are C-side
+\ setters evaluated through already-bound wordrefs, so redefining them at
+\ runtime has no effect. Reading them needs new words in hack.df (development
+\ line); until then the card text must come from a screenshot.
+
+: mcp-state-core
+    ($ "team=" .. team-count .. cr$
+       .. "mission=" .. mission? .. cr$
+       .. "chassis=" .. car-chassis .. cr$
+       .. "chassis_max=" .. car-max-chassis .. cr$
+       .. "engine=" .. car-engine .. cr$
+       .. "engine_max=" .. car-max-engine $) "mcp_core.txt" $swrite
+;
+
+\ At the main menu pchar exists but is character #0 with no stats; guard on
+\ team-count so a read never raises an error there.
+\ Morale/fatigue use the plain getters (.morale@) -- STAT_MORALE .stat@ needs
+\ (chara stat) argument order and raised INVALID CHARACTER when called as
+\ (chara STAT_MORALE .stat@) in every phase.
+\ Fatigue is NOT readable in the road phase: pchar .thing@ .fatigue@ raises
+\ (typechk then 1@ on a bad address), pchar .fatigue@ wants a thing and
+\ chara>thing is context-scoped (not found at top level). Dropped from both
+\ words so one bad field cannot abort the whole read.
+: mcp-state-char
+    team-count 0= if ($ "active=0" $) "mcp_char.txt" $swrite exit then
+    ($ "name=" .. pchar .name@ .. cr$
+       .. "hp=" .. pchar .health@ .. cr$
+       .. "hp_max=" .. pchar .vitality@ .. cr$
+       .. "morale=" .. pchar .morale@ $) "mcp_char.txt" $swrite
+;
+
+: mcp-state-weap
+    team-count 0= if ($ "active=0" $) "mcp_weap.txt" $swrite exit then
+    ($ "a=" .. pchar .weapona@ .. cr$
+       .. "b=" .. pchar .weaponb@ .. cr$
+       .. "c=" .. pchar .weaponc@ $) "mcp_weap.txt" $swrite
+;
+
+\ Living characters, used to tell "mission running" from "whole team died".
+0 value mcp-alive-count
+: mcp-alive-step ( char -- ) .health@ 0 > if ' mcp-alive-count ++ then ;
+
+\ Phase signals. Available in every phase; `road{ ... }` and the char words
+\ need a loaded team, so the menu path only reports what is safe.
+: mcp-state-phase
+    team-count 0= if
+        ($ "team=0" $) "mcp_phase.txt" $swrite exit
+    then
+    0 to mcp-alive-count
+    ' mcp-alive-step foreach-team-char
+    ($ "team=" .. team-count .. cr$
+       .. "alive=" .. mcp-alive-count .. cr$
+       .. "location=" .. game.location .. cr$
+       .. "road=" .. road? .. cr$
+       .. "mission=" .. mission? .. cr$
+       .. "game_state=" .. game-state .. cr$
+       .. "period=" .. main-event-period@ .. cr$
+       .. "cyoa_active=" .. cyoa-active? .. cr$
+       .. "chosen_num=" .. cyoa-chosen-num .. cr$
+       .. "picked=" .. cyoa-picked .. cr$
+       .. "chosen_text=" .. cyoa-chosen-text .. cr$
+       .. "days=" .. road{ road-trip-days } $) "mcp_phase.txt" $swrite
+;
+
+\ Current event: the scripting layer exposes no event-name getter; card titles
+\ and bodies are not readable from scripts (see header). These are the readable
+\ state fields; the visible card text still needs a screenshot.
+: mcp-state-event
+    ($ "game_state=" .. game-state .. cr$
+       .. "mission=" .. mission? .. cr$
+       .. "cyoa_active=" .. cyoa-active? .. cr$
+       .. "main_event_period=" .. main-event-period@ .. cr$
+       .. "chosen_num=" .. cyoa-chosen-num .. cr$
+       .. "picked=" .. cyoa-picked .. cr$
+       .. "chosen_text=" .. cyoa-chosen-text $) "mcp_event.txt" $swrite
+;
+
+\ One round trip, everything the batch reader needs: phase signals + car +
+\ player + weapon slots. Same guards as the per-group words.
+: mcp-state-all
+    team-count 0= if
+        ($ "active=0" .. cr$
+           .. "team=0" .. cr$
+           .. "road=" .. road? .. cr$
+           .. "mission=" .. mission? .. cr$
+           .. "game_state=" .. game-state $) "mcp_all.txt" $swrite exit
+    then
+    0 to mcp-alive-count
+    ' mcp-alive-step foreach-team-char
+    ($ "active=1" .. cr$
+       .. "team=" .. team-count .. cr$
+       .. "alive=" .. mcp-alive-count .. cr$
+       .. "location=" .. game.location .. cr$
+       .. "road=" .. road? .. cr$
+       .. "mission=" .. mission? .. cr$
+       .. "game_state=" .. game-state .. cr$
+       .. "period=" .. main-event-period@ .. cr$
+       .. "cyoa_active=" .. cyoa-active? .. cr$
+       .. "days=" .. road{ road-trip-days } .. cr$
+       .. "chassis=" .. car-chassis .. cr$
+       .. "chassis_max=" .. car-max-chassis .. cr$
+       .. "engine=" .. car-engine .. cr$
+       .. "engine_max=" .. car-max-engine .. cr$
+       .. "name=" .. pchar .name@ .. cr$
+       .. "hp=" .. pchar .health@ .. cr$
+       .. "hp_max=" .. pchar .vitality@ .. cr$
+       .. "morale=" .. pchar .morale@ .. cr$
+       .. "weap_a=" .. pchar .weapona@ .. cr$
+       .. "weap_b=" .. pchar .weaponb@ .. cr$
+       .. "weap_c=" .. pchar .weaponc@ $) "mcp_all.txt" $swrite
+;
+
+\ Coordinates of every active thing on the current map.
+\ id,itemtype,x,y; -- items all report itemtype 0 in camp scenes.
+: mcp-obj-line ( thing -- )
+    filesave{
+        dup .id@ $stype
+        "," $stype
+        dup .itemtype@ $stype
+        "," $stype
+        dup .pos.x@ $stype
+        "," $stype
+        .pos.y@ $stype
+        ";" $stype
+    }
+;
+
+: mcp-state-objects
+    filesave{ strbuf-clear }
+    ' mcp-obj-line foreach-active-thing
+    filesave{ strbuf@ "mcp_obj.txt" $strbuf-write }
+;
